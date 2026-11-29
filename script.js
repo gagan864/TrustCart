@@ -1,11 +1,9 @@
-// script.js
-// Poora logic yahan hai: cart, rules engine, aur verification animation.
-
-// ---------- 1. STATE (jo data badalta rehta hai) ----------
-// cart ek object hai: { productId: quantity }
 let cart = {};
+let orderHistory = [];
+let extraCustomers = [];
+let lastOrderIndex = -1;
+let verifying = false;
 
-// ---------- 2. HTML ELEMENTS ko pakadna ----------
 const customerSelect = document.getElementById("customerSelect");
 const customerInfo = document.getElementById("customerInfo");
 const productList = document.getElementById("productList");
@@ -28,174 +26,176 @@ const reasonList = document.getElementById("reasonList");
 const confirmBtn = document.getElementById("confirmBtn");
 const editBtn = document.getElementById("editBtn");
 
-// ---------- 3. RULES ENGINE ----------
-// Har rule ek object hai:
-//   name   -> animation mein dikhne wala naam
-//   points -> trigger hone par kitna risk judega
-//   check  -> function jo true/false deta hai (true = rule trigger hua)
-//   reason -> user ko dikhane wali wajah
-// Naya rule add karna ho to bas ek aur object daal do.
-const rules = [
-  {
-    name: "Quantity check",
-    points: 25,
-    check: function (order) {
-      // koi bhi ek item ki quantity 5 se zyada hai?
-      return order.items.some(function (item) {
-        return item.qty > 5;
-      });
-    },
-    reason: "Ek hi item ki quantity 5 se zyada hai (unusual quantity)."
-  },
-  {
-    name: "Total items check",
-    points: 15,
-    check: function (order) {
-      return order.totalItems > 10;
-    },
-    reason: "Order mein 10 se zyada items hain."
-  },
-  {
-    name: "Address match check",
-    points: 35,
-    check: function (order) {
-      // shipping city aur account ki saved city alag hai?
-      return order.city.toLowerCase() !== order.customer.savedCity.toLowerCase();
-    },
-    reason: "Shipping city account ki saved city se match nahi karti."
-  },
-  {
-    name: "Account age check",
-    points: 20,
-    check: function (order) {
-      return order.customer.accountAgeDays < 7;
-    },
-    reason: "Account 7 din se bhi naya hai."
-  },
-  {
-    name: "Order value check",
-    points: 20,
-    check: function (order) {
-      return order.totalAmount > 50000;
-    },
-    reason: "Order ki total value Rs 50,000 se zyada hai."
-  }
-];
+const rulePanel = document.getElementById("rulePanel");
+const safeInput = document.getElementById("safeInput");
+const riskyInput = document.getElementById("riskyInput");
+const limitMsg = document.getElementById("limitMsg");
+const previewBox = document.getElementById("previewBox");
 
-// Saare rules chalao, score nikalo
-function calculateRisk(order) {
-  let score = 0;
-  const results = [];
+const historyTable = document.getElementById("historyTable");
 
-  rules.forEach(function (rule) {
-    const triggered = rule.check(order);
-    if (triggered) {
-      score = score + rule.points;
-    }
-    results.push({
-      name: rule.name,
-      points: rule.points,
-      triggered: triggered,
-      reason: rule.reason
-    });
+const newName = document.getElementById("newName");
+const newCity = document.getElementById("newCity");
+const userMsg = document.getElementById("userMsg");
+const customerTable = document.getElementById("customerTable");
+
+const formatMoney = amount => `Rs ${amount.toLocaleString("en-IN")}`;
+
+const escapeHtml = text =>
+  String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function showTab(tabName) {
+  ["checkout", "rules", "history", "users"].forEach(name => {
+    document.getElementById(`page-${name}`).classList.toggle("hidden", name !== tabName);
+    document.getElementById(`tab-${name}`).classList.toggle("active", name === tabName);
   });
 
-  if (score > 100) {
-    score = 100;
-  }
-  return { score: score, results: results };
-}
-
-// Score ke hisaab se verdict
-function getVerdict(score) {
-  if (score < 30) {
-    return { type: "safe", text: "Safe - order normal lag raha hai." };
-  } else if (score < 60) {
-    return { type: "review", text: "Review - kuch signals mile hain, manual check ho sakta hai." };
-  } else {
-    return { type: "risky", text: "Risky - order hold par rakha gaya hai." };
+  if (tabName === "rules") {
+    updatePreview();
   }
 }
 
-// ---------- 4. CUSTOMER ----------
-function showCustomerInfo() {
-  const customer = getSelectedCustomer();
-  customerInfo.textContent =
-    "Saved city: " + customer.savedCity +
-    " | Account age: " + customer.accountAgeDays + " days" +
-    " | Previous orders: " + customer.previousOrders;
+function saveData() {
+  try {
+    localStorage.setItem("tc_customers", JSON.stringify(extraCustomers));
+    localStorage.setItem("tc_history", JSON.stringify(orderHistory));
+  } catch (error) {
+    console.log("Could not save data", error);
+  }
+}
+
+function loadData() {
+  try {
+    const savedCustomers = localStorage.getItem("tc_customers");
+    if (savedCustomers) {
+      extraCustomers = JSON.parse(savedCustomers);
+      extraCustomers.forEach(user => customers.push(user));
+    }
+
+    const savedHistory = localStorage.getItem("tc_history");
+    if (savedHistory) {
+      orderHistory = JSON.parse(savedHistory);
+      orderHistory.forEach(order => {
+        if (order.status === "Pending") {
+          order.status = "Cancelled";
+        }
+      });
+    }
+  } catch (error) {
+    console.log("Could not load data", error);
+  }
+}
+
+function fillCustomerDropdown() {
+  const oldValue = customerSelect.value;
+  customerSelect.innerHTML = "";
+
+  customers.forEach(customer => {
+    const option = document.createElement("option");
+    option.value = customer.id;
+    option.textContent = customer.name;
+    customerSelect.appendChild(option);
+  });
+
+  if (oldValue) {
+    customerSelect.value = oldValue;
+  }
+}
+
+function withStats(customer) {
+  const accountAgeDays = customer.createdAt
+    ? Math.floor((Date.now() - customer.createdAt) / 86400000)
+    : customer.accountAgeDays;
+
+  const confirmedOrders = orderHistory.filter(
+    order => order.customerId === customer.id && order.status === "Confirmed"
+  ).length;
+
+  return {
+    ...customer,
+    accountAgeDays,
+    previousOrders: customer.previousOrders + confirmedOrders
+  };
 }
 
 function getSelectedCustomer() {
-  return customers.find(function (c) {
-    return c.id === customerSelect.value;
-  });
+  const customer = customers.find(item => item.id === customerSelect.value) || customers[0];
+  return withStats(customer);
 }
 
-// ---------- 5. PRODUCTS aur CART ----------
+function showCustomerInfo() {
+  const customer = getSelectedCustomer();
+  customerInfo.textContent =
+    `Saved city: ${customer.savedCity} | Account age: ${customer.accountAgeDays} days | Previous orders: ${customer.previousOrders}`;
+}
+
+function onCustomerChange() {
+  showCustomerInfo();
+  if (!verifying) {
+    resetVerification();
+  }
+}
+
 function renderProducts() {
   productList.innerHTML = "";
 
-  products.forEach(function (product) {
-    const qty = cart[product.id] || 0;   // cart mein nahi hai to 0
-
+  products.forEach(product => {
+    const qty = cart[product.id] || 0;
     const row = document.createElement("div");
     row.className = "product-row";
-    row.innerHTML =
-      '<div><strong>' + product.name + '</strong>' +
-      '<div class="muted">Rs ' + product.price + '</div></div>' +
-      '<div class="qty-box">' +
-      '<button data-id="' + product.id + '" data-change="-1">-</button>' +
-      '<span>' + qty + '</span>' +
-      '<button data-id="' + product.id + '" data-change="1">+</button>' +
-      '</div>';
-
+    row.innerHTML = `
+      <div>
+        <strong>${product.name}</strong>
+        <div class="muted">${formatMoney(product.price)}</div>
+      </div>
+      <div class="qty-box">
+        <button onclick="changeQty('${product.id}', -1)">-</button>
+        <span>${qty}</span>
+        <button onclick="changeQty('${product.id}', 1)">+</button>
+      </div>`;
     productList.appendChild(row);
   });
 }
 
-// + aur - buttons ke click ko ek hi jagah handle kar rahe hain
-productList.addEventListener("click", function (event) {
-  const id = event.target.dataset.id;
-  if (!id) return;                                  // button pe click nahi hua
-  changeQty(id, Number(event.target.dataset.change));
-});
-
 function changeQty(productId, change) {
-  const current = cart[productId] || 0;
-  let newQty = current + change;
-  if (newQty < 0) newQty = 0;
+  if (verifying) {
+    return;
+  }
+
+  const newQty = Math.max(0, (cart[productId] || 0) + change);
 
   if (newQty === 0) {
-    delete cart[productId];       // 0 ho gaya to cart se hata do
+    delete cart[productId];
   } else {
     cart[productId] = newQty;
   }
 
+  resetVerification();
   renderProducts();
   renderSummary();
 }
 
-// Cart se order object banana (rules ko yahi chahiye)
 function buildOrder() {
   const items = [];
   let totalItems = 0;
   let totalAmount = 0;
 
-  products.forEach(function (product) {
+  products.forEach(product => {
     const qty = cart[product.id];
     if (qty) {
-      items.push({ product: product, qty: qty });
-      totalItems = totalItems + qty;
-      totalAmount = totalAmount + product.price * qty;
+      items.push({ product, qty });
+      totalItems += qty;
+      totalAmount += product.price * qty;
     }
   });
 
   return {
     customer: getSelectedCustomer(),
-    items: items,
-    totalItems: totalItems,
-    totalAmount: totalAmount,
+    items,
+    totalItems,
+    totalAmount,
     city: cityInput.value.trim()
   };
 }
@@ -204,30 +204,38 @@ function renderSummary() {
   const order = buildOrder();
 
   if (order.items.length === 0) {
-    summary.innerHTML = '<p class="muted">Cart khali hai. Products add karo.</p>';
+    summary.innerHTML = '<p class="muted">Your cart is empty. Add some products.</p>';
     return;
   }
 
   let html = "";
-  order.items.forEach(function (item) {
-    html += '<div class="summary-row"><span>' + item.product.name +
-            ' x ' + item.qty + '</span><span>Rs ' +
-            item.product.price * item.qty + '</span></div>';
+  order.items.forEach(item => {
+    html += `
+      <div class="summary-row">
+        <span>${item.product.name} x ${item.qty}</span>
+        <span>${formatMoney(item.product.price * item.qty)}</span>
+      </div>`;
   });
-  html += '<div class="summary-row total"><span>Total (' + order.totalItems +
-          ' items)</span><span>Rs ' + order.totalAmount + '</span></div>';
+  html += `
+    <div class="summary-row total">
+      <span>Total (${order.totalItems} items)</span>
+      <span>${formatMoney(order.totalAmount)}</span>
+    </div>`;
   summary.innerHTML = html;
 }
 
-// ---------- 6. QUICK DEMO ----------
-function loadScenario(name) {
-  const s = scenarios[name];
+function loadScenario(scenarioName) {
+  if (verifying) {
+    return;
+  }
 
-  customerSelect.value = s.customerId;
-  cart = Object.assign({}, s.cart);   // copy bana ke rakha, original na badle
-  nameInput.value = s.name;
-  addressInput.value = s.address;
-  cityInput.value = s.city;
+  const scenario = scenarios[scenarioName];
+
+  customerSelect.value = scenario.customerId;
+  cart = { ...scenario.cart };
+  nameInput.value = scenario.name;
+  addressInput.value = scenario.address;
+  cityInput.value = scenario.city;
 
   showCustomerInfo();
   renderProducts();
@@ -235,15 +243,17 @@ function loadScenario(name) {
   resetVerification();
 }
 
-// ---------- 7. VERIFICATION ANIMATION ----------
-// sleep(ms) = itni der ruko. async/await ke saath use hota hai.
-function sleep(ms) {
-  return new Promise(function (resolve) {
-    setTimeout(resolve, ms);
-  });
+function cancelPendingOrder() {
+  const lastOrder = orderHistory[lastOrderIndex];
+  if (lastOrder && lastOrder.status === "Pending") {
+    lastOrder.status = "Cancelled";
+    saveData();
+    renderHistory();
+  }
 }
 
 function resetVerification() {
+  cancelPendingOrder();
   verifyCard.classList.add("hidden");
   result.classList.add("hidden");
   stepList.innerHTML = "";
@@ -255,17 +265,18 @@ async function startVerification() {
   errorMsg.textContent = "";
   const order = buildOrder();
 
-  // Pehle basic validation
   if (order.items.length === 0) {
-    errorMsg.textContent = "Pehle cart mein koi product add karo.";
+    errorMsg.textContent = "Add at least one product to the cart first.";
     return;
   }
-  if (order.city === "" || nameInput.value.trim() === "" || addressInput.value.trim() === "") {
-    errorMsg.textContent = "Name, address aur city teeno bharo.";
+  if (!order.city || !nameInput.value.trim() || !addressInput.value.trim()) {
+    errorMsg.textContent = "Please fill in name, address and city.";
     return;
   }
 
-  // Animation shuru
+  cancelPendingOrder();
+
+  verifying = true;
   placeOrderBtn.disabled = true;
   verifyCard.classList.remove("hidden");
   result.classList.add("hidden");
@@ -274,111 +285,288 @@ async function startVerification() {
 
   const risk = calculateRisk(order);
 
-  // Ek ek rule ko dikhao, beech mein thoda ruko
   for (let i = 0; i < risk.results.length; i++) {
-    const r = risk.results[i];
+    const step = risk.results[i];
 
     const li = document.createElement("li");
     li.className = "checking";
-    li.textContent = r.name + " ...";
+    li.textContent = `${step.name} ...`;
     stepList.appendChild(li);
 
-    await sleep(700);   // 0.7 second ruko
+    await sleep(700);
 
-    if (r.triggered) {
+    if (step.triggered) {
       li.className = "flag";
-      li.textContent = r.name + ": flagged (+" + r.points + ")";
+      li.textContent = `${step.name}: flagged (+${step.points})`;
     } else {
       li.className = "pass";
-      li.textContent = r.name + ": passed";
+      li.textContent = `${step.name}: passed`;
     }
 
-    progressBar.style.width = ((i + 1) / risk.results.length) * 100 + "%";
+    progressBar.style.width = `${((i + 1) / risk.results.length) * 100}%`;
   }
 
   await sleep(400);
-  showResult(risk);
+  verifying = false;
+  showResult(order, risk);
 }
 
-function showResult(risk) {
+function showResult(order, risk) {
   const verdict = getVerdict(risk.score);
 
   scoreNumber.textContent = risk.score;
-  meterFill.style.width = risk.score + "%";
-  meterFill.className = verdict.type;          // color CSS se aata hai
+  meterFill.style.width = `${risk.score}%`;
+  meterFill.className = verdict.type;
   verdictText.textContent = verdict.text;
-  verdictText.className = "verdict " + verdict.type;
+  verdictText.className = `verdict ${verdict.type}`;
 
-  // Transparency: kaun se rules trigger hue, wajah ke saath
-  reasonList.innerHTML = "";
-  const triggeredRules = risk.results.filter(function (r) {
-    return r.triggered;
-  });
-
-  if (triggeredRules.length === 0) {
-    reasonList.innerHTML = "<li>Koi risk signal nahi mila.</li>";
+  const triggeredSteps = risk.results.filter(step => step.triggered);
+  if (triggeredSteps.length === 0) {
+    reasonList.innerHTML = "<li>No risk signals found.</li>";
   } else {
-    triggeredRules.forEach(function (r) {
-      const li = document.createElement("li");
-      li.textContent = "+" + r.points + ": " + r.reason;
-      reasonList.appendChild(li);
-    });
+    reasonList.innerHTML = triggeredSteps
+      .map(step => `<li>+${step.points}: ${step.reason}</li>`)
+      .join("");
   }
 
-  // Risky order confirm nahi ho sakta
   if (verdict.type === "risky") {
     confirmBtn.classList.add("hidden");
   } else {
     confirmBtn.classList.remove("hidden");
-    confirmBtn.textContent =
-      verdict.type === "review" ? "Confirm anyway" : "Confirm order";
+    confirmBtn.textContent = verdict.type === "review" ? "Confirm anyway" : "Confirm order";
   }
 
   result.classList.remove("hidden");
+  addToHistory(order, risk, verdict);
 }
 
 function confirmOrder() {
+  const lastOrder = orderHistory[lastOrderIndex];
+  if (!lastOrder || lastOrder.status !== "Pending") {
+    return;
+  }
+
+  lastOrder.status = "Confirmed";
+  saveData();
+  renderHistory();
+  showCustomerInfo();
+  renderCustomerTable();
+
   verdictText.className = "verdict safe";
   verdictText.textContent = "Order confirmed. Thank you!";
   reasonList.innerHTML = "";
   confirmBtn.classList.add("hidden");
+  placeOrderBtn.disabled = false;
 
-  cart = {};                 // cart khali kar do
+  cart = {};
   renderProducts();
   renderSummary();
 }
 
 function editOrder() {
   resetVerification();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo(0, 0);
 }
 
-// ---------- 8. START ----------
-function init() {
-  // dropdown mein customers bharo
-  customers.forEach(function (c) {
-    const option = document.createElement("option");
-    option.value = c.id;
-    option.textContent = c.name;
-    customerSelect.appendChild(option);
+function addToHistory(order, risk, verdict) {
+  orderHistory.push({
+    time: new Date().toLocaleString(),
+    customerId: order.customer.id,
+    customer: order.customer.name,
+    items: order.totalItems,
+    amount: order.totalAmount,
+    score: risk.score,
+    verdict: verdict.type,
+    status: verdict.type === "risky" ? "Held" : "Pending"
   });
 
-  // events jodo
-  customerSelect.addEventListener("change", showCustomerInfo);
+  lastOrderIndex = orderHistory.length - 1;
+  saveData();
+  renderHistory();
+}
+
+function renderHistory() {
+  if (orderHistory.length === 0) {
+    historyTable.innerHTML =
+      '<p class="muted">No orders yet. Place an order from the Checkout tab.</p>';
+    return;
+  }
+
+  let rows = "";
+  orderHistory.forEach((order, index) => {
+    rows = `
+      <tr>
+        <td>${index + 1}</td>
+        <td>${order.time}</td>
+        <td>${escapeHtml(order.customer)}</td>
+        <td>${order.items}</td>
+        <td>${formatMoney(order.amount)}</td>
+        <td>${order.score}</td>
+        <td><span class="tag ${order.verdict}">${order.verdict}</span></td>
+        <td>${order.status}</td>
+      </tr>` + rows;
+  });
+
+  historyTable.innerHTML = `
+    <table>
+      <tr>
+        <th>#</th><th>Time</th><th>Customer</th><th>Items</th>
+        <th>Amount</th><th>Score</th><th>Verdict</th><th>Status</th>
+      </tr>
+      ${rows}
+    </table>`;
+}
+
+function clearHistory() {
+  if (!confirm("Clear the entire order history?")) {
+    return;
+  }
+
+  orderHistory = [];
+  lastOrderIndex = -1;
+  saveData();
+  renderHistory();
+  showCustomerInfo();
+  renderCustomerTable();
+}
+
+function buildRulePanel() {
+  rulePanel.innerHTML = "";
+
+  rules.forEach((rule, index) => {
+    const row = document.createElement("div");
+    row.className = "rule-row";
+    row.innerHTML = `
+      <div class="rule-name">${rule.name}</div>
+      <input type="range" min="0" max="50" value="${rule.points}"
+        oninput="changePoints(${index}, this.value)">
+      <span class="rule-points" id="points${index}">${rule.points}</span>`;
+    rulePanel.appendChild(row);
+  });
+
+  safeInput.value = safeLimit;
+  riskyInput.value = riskyLimit;
+}
+
+function changePoints(index, value) {
+  rules[index].points = Number(value);
+  document.getElementById(`points${index}`).textContent = value;
+  updatePreview();
+}
+
+function changeLimits() {
+  const safe = Number(safeInput.value);
+  const risky = Number(riskyInput.value);
+
+  if (safe >= risky) {
+    limitMsg.textContent = "The safe limit must be lower than the risky limit.";
+    return;
+  }
+
+  limitMsg.textContent = "";
+  safeLimit = safe;
+  riskyLimit = risky;
+  updatePreview();
+}
+
+function resetPoints() {
+  rules.forEach((rule, index) => {
+    rule.points = defaultPoints[index];
+  });
+  safeLimit = 30;
+  riskyLimit = 60;
+  limitMsg.textContent = "";
+  buildRulePanel();
+  updatePreview();
+}
+
+function updatePreview() {
+  const order = buildOrder();
+
+  if (order.items.length === 0) {
+    previewBox.textContent = "Add items to the cart in the Checkout tab to see a live score here.";
+    return;
+  }
+
+  const risk = calculateRisk(order);
+  const verdict = getVerdict(risk.score);
+  previewBox.textContent = `Current cart score: ${risk.score} / 100 (${verdict.type})`;
+}
+
+function addUser() {
+  const userName = newName.value.trim();
+  const city = newCity.value.trim();
+
+  if (!userName || !city) {
+    userMsg.textContent = "Name and city are required.";
+    userMsg.className = "error";
+    return;
+  }
+
+  const user = {
+    id: `c${customers.length + 1}`,
+    name: userName,
+    savedCity: city,
+    createdAt: Date.now(),
+    previousOrders: 0
+  };
+
+  customers.push(user);
+  extraCustomers.push(user);
+  saveData();
+
+  fillCustomerDropdown();
+  customerSelect.value = user.id;
+  showCustomerInfo();
+  renderCustomerTable();
+
+  newName.value = "";
+  newCity.value = "";
+  userMsg.textContent = `${userName} has been added. You can now select them in the Checkout tab.`;
+  userMsg.className = "ok";
+}
+
+function renderCustomerTable() {
+  const rows = customers
+    .map(withStats)
+    .map(customer => `
+      <tr>
+        <td>${escapeHtml(customer.name)}</td>
+        <td>${escapeHtml(customer.savedCity)}</td>
+        <td>${customer.accountAgeDays}</td>
+        <td>${customer.previousOrders}</td>
+      </tr>`)
+    .join("");
+
+  customerTable.innerHTML = `
+    <table>
+      <tr><th>Name</th><th>Saved city</th><th>Account age (days)</th><th>Previous orders</th></tr>
+      ${rows}
+    </table>`;
+}
+
+function init() {
+  loadData();
+  fillCustomerDropdown();
+
+  customerSelect.addEventListener("change", onCustomerChange);
+  [nameInput, addressInput, cityInput].forEach(input => {
+    input.addEventListener("input", () => {
+      if (!verifying) {
+        resetVerification();
+      }
+    });
+  });
   placeOrderBtn.addEventListener("click", startVerification);
   confirmBtn.addEventListener("click", confirmOrder);
   editBtn.addEventListener("click", editOrder);
 
-  document.querySelectorAll(".demo-btn").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      loadScenario(btn.dataset.scenario);
-    });
-  });
-
-  // pehli baar screen draw karo
   showCustomerInfo();
   renderProducts();
   renderSummary();
+  buildRulePanel();
+  renderHistory();
+  renderCustomerTable();
 }
 
 init();

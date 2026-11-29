@@ -1,100 +1,163 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>TrustCart - Checkout Trust Check</title>
   <link rel="stylesheet" href="style.css">
 </head>
-
 <body>
 
   <header class="topbar">
     <h1>TrustCart</h1>
-    <p>Checkout with a live trust check</p>
+    <p>Marketplace Checkout Trust &amp; Fraud-Signal Experience</p>
   </header>
 
-  <main class="layout">
+  <nav class="tabs">
+    <button id="tab-checkout" class="tab-btn active" onclick="showTab('checkout')">Checkout</button>
+    <button id="tab-rules" class="tab-btn" onclick="showTab('rules')">Rules panel</button>
+    <button id="tab-history" class="tab-btn" onclick="showTab('history')">Order history</button>
+    <button id="tab-users" class="tab-btn" onclick="showTab('users')">Customers</button>
+  </nav>
 
-    <!-- LEFT SIDE: customer, products, address -->
-    <section class="left">
+  <main>
 
-      <div class="card">
-        <h2>1. Customer</h2>
-        <select id="customerSelect"></select>
-        <p id="customerInfo" class="muted"></p>
+    <section id="page-checkout" class="page">
+      <div class="layout">
+
+        <div class="left">
+          <div class="card">
+            <h2>1. Customer</h2>
+            <select id="customerSelect"></select>
+            <p id="customerInfo" class="muted"></p>
+          </div>
+
+          <div class="card">
+            <h2>2. Products</h2>
+            <div id="productList"></div>
+          </div>
+
+          <div class="card">
+            <h2>3. Shipping address</h2>
+            <label for="nameInput">Full name</label>
+            <input type="text" id="nameInput" placeholder="e.g. Rahul Sharma">
+
+            <label for="addressInput">Address</label>
+            <input type="text" id="addressInput" placeholder="House no, street, area">
+
+            <label for="cityInput">City</label>
+            <input type="text" id="cityInput" placeholder="e.g. Lucknow">
+          </div>
+        </div>
+
+        <div class="right">
+          <div class="card">
+            <h2>Quick demo</h2>
+            <p class="muted">Load a ready-made order with one click.</p>
+            <div class="demo-row">
+              <button onclick="loadScenario('safe')">Safe order</button>
+              <button onclick="loadScenario('review')">Review order</button>
+              <button onclick="loadScenario('risky')">Risky order</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Order summary</h2>
+            <div id="summary"></div>
+            <p id="errorMsg" class="error"></p>
+            <button id="placeOrderBtn" class="primary">Place order</button>
+          </div>
+
+          <div class="card hidden" id="verifyCard">
+            <h2>Trust check</h2>
+            <div class="progress"><div id="progressBar"></div></div>
+            <ul id="stepList"></ul>
+
+            <div id="result" class="hidden">
+              <div class="score-row">
+                <span class="score-number" id="scoreNumber">0</span>
+                <span class="score-label">/ 100 risk score</span>
+              </div>
+              <div class="meter"><div id="meterFill"></div></div>
+              <p id="verdictText" class="verdict"></p>
+              <ul id="reasonList"></ul>
+              <div class="action-row">
+                <button id="confirmBtn" class="primary">Confirm order</button>
+                <button id="editBtn">Edit order</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
       </div>
-
-      <div class="card">
-        <h2>2. Products</h2>
-        <div id="productList"></div>
-      </div>
-
-      <div class="card">
-        <h2>3. Shipping address</h2>
-        <label for="nameInput">Full name</label>
-        <input type="text" id="nameInput" placeholder="e.g. Rahul Sharma">
-
-        <label for="addressInput">Address</label>
-        <input type="text" id="addressInput" placeholder="House no, street, area">
-
-        <label for="cityInput">City</label>
-        <input type="text" id="cityInput" placeholder="e.g. Lucknow">
-      </div>
-
     </section>
 
-    <!-- RIGHT SIDE: demo buttons, summary, trust check -->
-    <aside class="right">
+    <section id="page-rules" class="page hidden">
+      <div class="narrow">
+        <div class="card">
+          <h2>Rule weights</h2>
+          <p class="muted">Move a slider to change the points of that rule. The live preview below shows how the score of your cart changes.</p>
+          <div id="rulePanel"></div>
+        </div>
 
-      <div class="card">
-        <h2>Quick demo</h2>
-        <p class="muted">Ek click mein ready-made order load karo.</p>
-        <div class="demo-row">
-          <button class="demo-btn" data-scenario="safe">Safe order</button>
-          <button class="demo-btn" data-scenario="review">Review order</button>
-          <button class="demo-btn" data-scenario="risky">Risky order</button>
+        <div class="card">
+          <h2>Verdict limits</h2>
+          <div class="limit-row">
+            <label for="safeInput">Safe: score below</label>
+            <input type="number" id="safeInput" min="1" max="100" oninput="changeLimits()">
+          </div>
+          <div class="limit-row">
+            <label for="riskyInput">Risky: score at or above</label>
+            <input type="number" id="riskyInput" min="1" max="100" oninput="changeLimits()">
+          </div>
+          <p id="limitMsg" class="error"></p>
+        </div>
+
+        <div class="card">
+          <h2>Live preview</h2>
+          <p id="previewBox" class="preview"></p>
+          <button onclick="resetPoints()">Reset to default</button>
         </div>
       </div>
+    </section>
 
-      <div class="card">
-        <h2>Order summary</h2>
-        <div id="summary"></div>
-        <p id="errorMsg" class="error"></p>
-        <button id="placeOrderBtn" class="primary">Place order</button>
-      </div>
-
-      <!-- Ye card tabhi dikhta hai jab Place order dabate hain -->
-      <div class="card hidden" id="verifyCard">
-        <h2>Trust check</h2>
-        <div class="progress">
-          <div id="progressBar"></div>
-        </div>
-        <ul id="stepList"></ul>
-
-        <div id="result" class="hidden">
-          <div class="score-row">
-            <span class="score-number" id="scoreNumber">0</span>
-            <span class="score-label">/ 100 risk score</span>
-          </div>
-          <div class="meter">
-            <div id="meterFill"></div>
-          </div>
-          <p id="verdictText" class="verdict"></p>
-          <ul id="reasonList"></ul>
-          <div class="action-row">
-            <button id="confirmBtn" class="primary">Confirm order</button>
-            <button id="editBtn">Edit order</button>
-          </div>
+    <section id="page-history" class="page hidden">
+      <div class="wide">
+        <div class="card">
+          <h2>Order history</h2>
+          <div id="historyTable" class="table-wrap"></div>
+          <button onclick="clearHistory()">Clear history</button>
         </div>
       </div>
+    </section>
 
-    </aside>
+    <section id="page-users" class="page hidden">
+      <div class="narrow">
+        <div class="card">
+          <h2>Add a new customer</h2>
+          <label for="newName">Name</label>
+          <input type="text" id="newName" placeholder="e.g. Neha Gupta">
+
+          <label for="newCity">Saved city</label>
+          <input type="text" id="newCity" placeholder="e.g. Agra">
+
+          <p class="muted">Account age and previous orders are tracked automatically. A new customer starts with 0 days and 0 orders.</p>
+
+          <p id="userMsg" class="error"></p>
+          <button class="primary" onclick="addUser()">Add customer</button>
+        </div>
+
+        <div class="card">
+          <h2>All customers</h2>
+          <div id="customerTable" class="table-wrap"></div>
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <script src="data.js"></script>
+  <script src="rules.js"></script>
   <script src="script.js"></script>
 </body>
-
 </html>
